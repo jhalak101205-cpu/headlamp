@@ -481,7 +481,17 @@ func TestSetAuthTokenCookieEnforcesBoundedChunks(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects oversized token and clears first chunk", func(t *testing.T) {
+	t.Run("rejects oversized token without clearing existing cookies", func(t *testing.T) {
+		jar, err := cookiejar.New(nil)
+		require.NoError(t, err)
+
+		target, err := url.Parse(localhostOrigin + auth.GetCookiePath("", "test-cluster"))
+		require.NoError(t, err)
+
+		initialWriter := httptest.NewRecorder()
+		require.NoError(t, auth.SetTokenCookie(initialWriter, req, "test-cluster", "existing-token", "", 86400))
+		jar.SetCookies(target, initialWriter.Result().Cookies())
+
 		w := httptest.NewRecorder()
 		token := strings.Repeat("a", 32*3800+1)
 
@@ -489,20 +499,20 @@ func TestSetAuthTokenCookieEnforcesBoundedChunks(t *testing.T) {
 			t.Fatal("Expected oversized authentication token error")
 		}
 
-		cookies := w.Result().Cookies()
-		if len(cookies) != 1 {
-			t.Fatalf("Expected one terminal cleanup cookie, got %d", len(cookies))
+		if got := w.Header().Values("Set-Cookie"); len(got) != 0 {
+			t.Fatalf("Expected no Set-Cookie headers, got %v", got)
 		}
 
-		for _, cookie := range cookies {
-			if cookie.SameSite != http.SameSiteStrictMode {
-				t.Fatal("Auth cleanup cookie must retain desktop SameSite rewrite compatibility")
-			}
+		jar.SetCookies(target, w.Result().Cookies())
 
-			if cookie.Value != "" || cookie.MaxAge != -1 {
-				t.Fatalf("Expected oversized token cleanup cookie, got %#v", cookie)
-			}
+		readReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target.String(), nil)
+		for _, cookie := range jar.Cookies(target) {
+			readReq.AddCookie(cookie)
 		}
+
+		gotToken, err := auth.GetTokenFromCookie(readReq, "test-cluster")
+		require.NoError(t, err)
+		require.Equal(t, "existing-token", gotToken)
 	})
 }
 
@@ -876,23 +886,38 @@ func TestSetIDTokenCookieClearsAllSurplusChunks(t *testing.T) {
 func TestSetIDTokenCookieRejectsMoreThanBoundedChunks(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), "GET", localhostOrigin, nil)
 	req.Host = localhost
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+
+	target, err := url.Parse(localhostOrigin + auth.GetOIDCLogoutCookiePath("", "test-cluster"))
+	require.NoError(t, err)
+
+	initialWriter := httptest.NewRecorder()
+	require.NoError(t, auth.SetIDTokenCookie(initialWriter, req, "test-cluster", "existing-id-token", "", 86400))
+	jar.SetCookies(target, initialWriter.Result().Cookies())
+
 	w := httptest.NewRecorder()
 
-	err := auth.SetIDTokenCookie(w, req, "test-cluster", strings.Repeat("a", 100_000), "", 86400)
+	err = auth.SetIDTokenCookie(w, req, "test-cluster", strings.Repeat("a", 100_000), "", 86400)
 	if err == nil {
 		t.Fatal("Expected oversized ID token error")
 	}
 
-	cookies := w.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("Expected one terminal cleanup cookie, got %d cookies", len(cookies))
+	if got := w.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Fatalf("Expected no Set-Cookie headers, got %v", got)
 	}
 
-	for _, cookie := range cookies {
-		if cookie.Value != "" || cookie.MaxAge != -1 {
-			t.Errorf("Expected oversized token cleanup cookie, got %#v", cookie)
-		}
+	jar.SetCookies(target, w.Result().Cookies())
+
+	readReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target.String(), nil)
+	for _, cookie := range jar.Cookies(target) {
+		readReq.AddCookie(cookie)
 	}
+
+	gotIDToken, err := auth.GetIDTokenFromCookie(readReq, "test-cluster")
+	require.NoError(t, err)
+	require.Equal(t, "existing-id-token", gotIDToken)
 }
 
 func newSecureTestCookie(name, value, path string) *http.Cookie {

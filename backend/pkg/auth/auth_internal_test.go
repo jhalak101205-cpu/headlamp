@@ -159,6 +159,7 @@ func TestCookieAndCacheEdgeCases(t *testing.T) {
 
 		err = SetIDTokenCookie(rec, req, "c1", oversized, "", 600)
 		require.Error(t, err)
+		assert.Empty(t, rec.Result().Cookies())
 	})
 }
 

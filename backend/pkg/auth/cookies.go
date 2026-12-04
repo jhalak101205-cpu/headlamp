@@ -181,7 +181,11 @@ func SetTokenCookie(
 	secure := IsSecureContext(r)
 	cookiePath := GetCookiePath(baseURL, cluster)
 
-	chunks, sizeErr := boundedAuthTokenChunks(token)
+	chunks, err := boundedAuthTokenChunks(token)
+	if err != nil {
+		return err
+	}
+
 	for i, chunk := range chunks {
 		// G124: Secure is set from IsSecureContext so localhost development still works;
 		// HttpOnly and SameSite are set unconditionally.
@@ -202,7 +206,7 @@ func SetTokenCookie(
 		clearAuthTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, len(chunks))
 	}
 
-	return sizeErr
+	return nil
 }
 
 // GetTokenFromCookie retrieves an authentication cookie for a specific cluster.
@@ -336,7 +340,10 @@ func SetIDTokenCookie(
 
 	cookiePath := GetOIDCLogoutCookiePath(baseURL, cluster)
 
-	chunks, sizeErr := boundedIDTokenChunks(idToken)
+	chunks, err := boundedIDTokenChunks(idToken)
+	if err != nil {
+		return err
+	}
 
 	for i, chunk := range chunks {
 		// G124: Secure is set from IsSecureContext so localhost development still works;
@@ -358,7 +365,7 @@ func SetIDTokenCookie(
 		clearIDTokenChunkCookie(w, secure, cookiePath, sanitizedCluster, len(chunks))
 	}
 
-	return sizeErr
+	return nil
 }
 
 func boundedIDTokenChunks(idToken string) ([]string, error) {
